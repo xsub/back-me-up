@@ -4,11 +4,11 @@ Small rsync-over-SSH backup wrapper.
 
 Usage:
   ./bmu.py
+  ./bmu.py --config config.example.yml --dry-run
   ./bmu.py --one Documents
-  ./bmu.py --one /srv/app/data --dry-run
   ./bmu.py --progress
 
-Edit BACKUP_DIRS_LIST before first use.
+Copy config.example.yml to config.local.yml and edit it before first use.
 """
 
 from __future__ import annotations
@@ -20,37 +20,14 @@ import shlex
 import shutil
 import subprocess
 import sys
+from collections.abc import Mapping
 from dataclasses import dataclass
 from pathlib import Path
-from typing import Iterable, Sequence
+from typing import Any, Iterable, Sequence
 
 
-DATA_HOST = "backup.example.com"
-DATA_TARGET_DIR = "/srv/backups/"
-
-# Configure the local directories you want to back up.
-BACKUP_DIRS_LIST = [
-    "/home/user/Documents",
-    # "/srv/application/data",
-    # "/etc",
-]
-
-# rsync exclude patterns are case-sensitive, so extensions use character classes.
-BLACKLIST_PATTERNS = [
-    "*.[iI][sS][oO]",
-    "*.[iI][mM][gG]",
-    "*.[dD][mM][gG]",
-    "*.[qQ][cC][oO][wW]2",
-    "*.[vV][dD][iI]",
-    "*.[vV][mM][dD][kK]",
-    "*.[oO][vV][aA]",
-    ".cache/",
-    ".Trash-*/",
-    "__pycache__/",
-    ".pytest_cache/",
-    "node_modules/",
-    ".DS_Store",
-]
+DEFAULT_CONFIG_PATH = Path(__file__).with_name("config.local.yml")
+EXAMPLE_CONFIG_PATH = Path(__file__).with_name("config.example.yml")
 
 RSYNC_BASE_ARGS = [
     "-a",
@@ -61,12 +38,16 @@ RSYNC_BASE_ARGS = [
     "--stats",
 ]
 
-# Keep false unless the remote backup should exactly mirror deletions locally.
-RSYNC_DELETE = False
 
-# Enable only when both local and remote rsync builds support these metadata types.
-PRESERVE_ACLS = False
-PRESERVE_XATTRS = False
+@dataclass(frozen=True)
+class BackupConfig:
+    data_host: str
+    data_target_dir: str
+    backup_dirs: tuple[str, ...]
+    exclude_patterns: tuple[str, ...]
+    delete: bool = False
+    preserve_acls: bool = False
+    preserve_xattrs: bool = False
 
 
 @dataclass(frozen=True)
@@ -81,7 +62,15 @@ class BackupSource:
 
 def parse_args(argv: Sequence[str]) -> argparse.Namespace:
     parser = argparse.ArgumentParser(
-        description="Back up configured directories to DATA_HOST with rsync over SSH."
+        description="Back up directories from a YAML config using rsync over SSH."
+    )
+    parser.add_argument(
+        "-c",
+        "--config",
+        type=Path,
+        default=DEFAULT_CONFIG_PATH,
+        metavar="FILE",
+        help="YAML configuration file (default: config.local.yml beside bmu.py).",
     )
     parser.add_argument(
         "--one",
@@ -110,9 +99,113 @@ def parse_args(argv: Sequence[str]) -> argparse.Namespace:
     return parser.parse_args(argv)
 
 
-def configured_sources() -> list[BackupSource]:
+def require_mapping(value: Any, location: str) -> Mapping[str, Any]:
+    if not isinstance(value, Mapping):
+        raise SystemExit(f"{location} must be a YAML mapping.")
+    if any(not isinstance(key, str) for key in value):
+        raise SystemExit(f"{location} keys must be strings.")
+    return value
+
+
+def require_string(mapping: Mapping[str, Any], key: str) -> str:
+    value = mapping.get(key)
+    if not isinstance(value, str) or not value.strip():
+        raise SystemExit(f"Config value {key!r} must be a non-empty string.")
+    return value
+
+
+def require_string_list(
+    mapping: Mapping[str, Any], key: str, *, allow_empty: bool
+) -> tuple[str, ...]:
+    value = mapping.get(key)
+    if not isinstance(value, list):
+        raise SystemExit(f"Config value {key!r} must be a list of strings.")
+    if not allow_empty and not value:
+        raise SystemExit(f"Config value {key!r} must not be empty.")
+    if any(not isinstance(item, str) or not item.strip() for item in value):
+        raise SystemExit(f"Config value {key!r} must contain only non-empty strings.")
+    return tuple(value)
+
+
+def optional_bool(mapping: Mapping[str, Any], key: str, default: bool) -> bool:
+    value = mapping.get(key, default)
+    if not isinstance(value, bool):
+        raise SystemExit(f"Config value rsync.{key} must be true or false.")
+    return value
+
+
+def reject_unknown_keys(
+    mapping: Mapping[str, Any], allowed: set[str], location: str
+) -> None:
+    unknown = sorted(set(mapping) - allowed)
+    if unknown:
+        names = ", ".join(repr(key) for key in unknown)
+        raise SystemExit(f"Unknown {location} config key(s): {names}")
+
+
+def load_config(path: Path) -> BackupConfig:
+    try:
+        import yaml
+    except ModuleNotFoundError:
+        raise SystemExit(
+            "PyYAML is required. Install dependencies with "
+            "'python3 -m pip install -r requirements.txt'."
+        ) from None
+
+    config_path = path.expanduser()
+    try:
+        raw_config = yaml.safe_load(config_path.read_text(encoding="utf-8"))
+    except FileNotFoundError:
+        message = f"Config file not found: {config_path}"
+        if config_path == DEFAULT_CONFIG_PATH:
+            message += (
+                f"\nCopy {EXAMPLE_CONFIG_PATH.name} "
+                f"to {DEFAULT_CONFIG_PATH.name}."
+            )
+        raise SystemExit(message) from None
+    except OSError as exc:
+        raise SystemExit(f"Cannot read config file {config_path}: {exc}") from exc
+    except yaml.YAMLError as exc:
+        raise SystemExit(f"Invalid YAML in {config_path}: {exc}") from exc
+
+    config = require_mapping(raw_config, "Config root")
+    reject_unknown_keys(
+        config,
+        {
+            "data_host",
+            "data_target_dir",
+            "backup_dirs",
+            "exclude_patterns",
+            "rsync",
+        },
+        "top-level",
+    )
+
+    rsync = require_mapping(config.get("rsync", {}), "Config value 'rsync'")
+    reject_unknown_keys(
+        rsync,
+        {"delete", "preserve_acls", "preserve_xattrs"},
+        "rsync",
+    )
+
+    loaded = BackupConfig(
+        data_host=require_string(config, "data_host"),
+        data_target_dir=require_string(config, "data_target_dir"),
+        backup_dirs=require_string_list(config, "backup_dirs", allow_empty=False),
+        exclude_patterns=require_string_list(
+            config, "exclude_patterns", allow_empty=True
+        ),
+        delete=optional_bool(rsync, "delete", False),
+        preserve_acls=optional_bool(rsync, "preserve_acls", False),
+        preserve_xattrs=optional_bool(rsync, "preserve_xattrs", False),
+    )
+    normalize_remote_dir(loaded.data_target_dir)
+    return loaded
+
+
+def configured_sources(config: BackupConfig) -> list[BackupSource]:
     sources: list[BackupSource] = []
-    for item in BACKUP_DIRS_LIST:
+    for item in config.backup_dirs:
         path = Path(item).expanduser().resolve(strict=False)
         sources.append(BackupSource(original=item, path=path))
     return sources
@@ -122,7 +215,7 @@ def select_sources(
     sources: Sequence[BackupSource], one: str | None
 ) -> list[BackupSource]:
     if not sources:
-        raise SystemExit("BACKUP_DIRS_LIST is empty; add at least one directory.")
+        raise SystemExit("Config backup_dirs is empty; add at least one directory.")
 
     if one is None:
         return list(sources)
@@ -138,7 +231,9 @@ def select_sources(
 
     if not matches:
         known = ", ".join(source.name for source in sources)
-        raise SystemExit(f"No configured directory matches {one!r}. Known names: {known}")
+        raise SystemExit(
+            f"No configured directory matches {one!r}. Known names: {known}"
+        )
 
     if len(matches) > 1:
         paths = ", ".join(str(source.path) for source in matches)
@@ -164,23 +259,28 @@ def validate_sources(sources: Iterable[BackupSource]) -> None:
 
     if duplicate_names:
         names = ", ".join(sorted(duplicate_names))
-        raise SystemExit(f"Duplicate directory basenames would collide remotely: {names}")
+        raise SystemExit(
+            f"Duplicate directory basenames would collide remotely: {names}"
+        )
 
 
 def normalize_remote_dir(path: str) -> str:
     normalized = posixpath.normpath(path)
     if not normalized.startswith("/"):
-        raise SystemExit("DATA_TARGET_DIR must be an absolute remote path.")
+        raise SystemExit("Config data_target_dir must be an absolute remote path.")
     return normalized
 
 
 def rsync_command(
-    sources: Sequence[BackupSource], dry_run: bool, progress: bool = False
+    config: BackupConfig,
+    sources: Sequence[BackupSource],
+    dry_run: bool,
+    progress: bool = False,
 ) -> list[str]:
     if not sources:
         raise ValueError("At least one backup source is required.")
 
-    remote_base_dir = normalize_remote_dir(DATA_TARGET_DIR)
+    remote_base_dir = normalize_remote_dir(config.data_target_dir)
 
     command = ["rsync", *RSYNC_BASE_ARGS]
 
@@ -188,14 +288,14 @@ def rsync_command(
         command.extend(["--dry-run", "--itemize-changes"])
     if progress:
         command.append("--progress")
-    if RSYNC_DELETE:
+    if config.delete:
         command.append("--delete")
-    if PRESERVE_ACLS:
+    if config.preserve_acls:
         command.append("-A")
-    if PRESERVE_XATTRS:
+    if config.preserve_xattrs:
         command.append("-X")
 
-    command.extend(f"--exclude={pattern}" for pattern in BLACKLIST_PATTERNS)
+    command.extend(f"--exclude={pattern}" for pattern in config.exclude_patterns)
     command.extend(["-e", "ssh"])
 
     # Ensure the configured remote base directory exists before rsync starts.
@@ -203,7 +303,7 @@ def rsync_command(
 
     # No trailing slash: rsync preserves each source basename below the target.
     command.extend(str(source.path) for source in sources)
-    remote_destination = f"{DATA_HOST}:{shlex.quote(remote_base_dir + '/')}"
+    remote_destination = f"{config.data_host}:{shlex.quote(remote_base_dir + '/')}"
     command.append(remote_destination)
     return command
 
@@ -227,21 +327,22 @@ def main(argv: Sequence[str]) -> int:
     if shutil.which("ssh") is None:
         raise SystemExit("ssh is not installed or not in PATH.")
 
-    sources = select_sources(configured_sources(), args.one)
+    config = load_config(args.config)
+    sources = select_sources(configured_sources(config), args.one)
     validate_sources(sources)
-    remote_base_dir = normalize_remote_dir(DATA_TARGET_DIR)
+    remote_base_dir = normalize_remote_dir(config.data_target_dir)
 
     for source in sources:
         logging.info(
             "Syncing %s -> %s:%s/%s/",
             source.path,
-            DATA_HOST,
+            config.data_host,
             remote_base_dir,
             source.name,
         )
 
     rc = run_command(
-        rsync_command(sources, args.dry_run, args.progress),
+        rsync_command(config, sources, args.dry_run, args.progress),
         args.verbose,
     )
     if rc != 0:

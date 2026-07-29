@@ -1,0 +1,27 @@
+data_host: backup.example.com
+data_target_dir: /srv/backups/
+
+backup_dirs:
+  - /home/user/Documents
+  - /srv/application/data
+
+# Patterns use rsync filter syntax and are case-sensitive.
+exclude_patterns:
+  - "*.[iI][sS][oO]"
+  - "*.[iI][mM][gG]"
+  - "*.[dD][mM][gG]"
+  - "*.[qQ][cC][oO][wW]2"
+  - "*.[vV][dD][iI]"
+  - "*.[vV][mM][dD][kK]"
+  - "*.[oO][vV][aA]"
+  - ".cache/"
+  - ".Trash-*/"
+  - "__pycache__/"
+  - ".pytest_cache/"
+  - "node_modules/"
+  - ".DS_Store"
+
+rsync:
+  delete: false
+  preserve_acls: false
+  preserve_xattrs: false

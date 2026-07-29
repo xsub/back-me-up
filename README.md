@@ -9,23 +9,48 @@ transferred in a single SSH session.
 - Python 3.9 or newer
 - `rsync` on the local and remote hosts
 - `ssh` with passwordless key authentication or an SSH agent
+- PyYAML, installed from `requirements.txt`
 
 ## Configure
 
-Edit the constants near the top of `bmu.py`:
+Install the Python dependency:
 
-```python
-DATA_HOST = "backup.example.com"
-DATA_TARGET_DIR = "/srv/backups/"
-
-BACKUP_DIRS_LIST = [
-    "/home/user/Documents",
-    "/srv/application/data",
-]
+```sh
+python3 -m pip install -r requirements.txt
 ```
 
-No SSH username or key configuration is needed in the script. It uses plain
-`ssh` and relies on the connection that already works:
+Create your private configuration from the publishable example:
+
+```sh
+cp config.example.yml config.local.yml
+```
+
+Edit `config.local.yml`:
+
+```yaml
+data_host: backup.example.com
+data_target_dir: /srv/backups/
+
+backup_dirs:
+  - /home/user/Documents
+  - /srv/application/data
+
+exclude_patterns:
+  - "*.iso"
+  - ".cache/"
+
+rsync:
+  delete: false
+  preserve_acls: false
+  preserve_xattrs: false
+```
+
+`config.local.yml` is ignored by Git, so host names and local paths are not
+published. `config.example.yml` contains neutral values suitable for the
+repository.
+
+No SSH username or key configuration is needed. The wrapper uses plain `ssh`
+and relies on the connection that already works:
 
 ```sh
 ssh backup.example.com
@@ -41,16 +66,14 @@ Each source is stored below the target using its basename:
 Directories with duplicate basenames are rejected because they would share a
 remote destination.
 
-Edit `BLACKLIST_PATTERNS` to control exclusions. The defaults skip disk images,
+Edit `exclude_patterns` to control exclusions. The example skips disk images,
 virtual-machine images, caches, `node_modules`, and `.DS_Store`.
 
 To exclude a directory at any depth, add an rsync filter pattern such as:
 
-```python
-BLACKLIST_PATTERNS = [
-    # Existing patterns...
-    "**/Documents/private-project/",
-]
+```yaml
+exclude_patterns:
+  - "**/Documents/private-project/"
 ```
 
 ## Run
@@ -65,6 +88,14 @@ Preview all configured backups:
 
 ```sh
 ./bmu.py --dry-run
+```
+
+The default configuration is `config.local.yml` beside `bmu.py`. Use a
+particular file with `--config` or `-c`:
+
+```sh
+./bmu.py --config config.example.yml --dry-run
+./bmu.py -c /path/to/another-backup.yml --progress
 ```
 
 Back up all configured directories:
@@ -93,9 +124,9 @@ Progress is opt-in so scheduled backups and cron logs remain concise.
 
 ## Deletion behavior
 
-Remote files are not deleted by default. Set `RSYNC_DELETE = True` only when
-the remote copy should mirror local deletions. Always run with `--dry-run`
-after enabling deletion.
+Remote files are not deleted by default. Set `rsync.delete: true` only when the
+remote copy should mirror local deletions. Always run with `--dry-run` after
+enabling deletion.
 
 For versioned, deduplicated, encrypted backups with retention policies, use a
 backup tool such as BorgBackup or Restic instead. For a current remote mirror,
