@@ -52,6 +52,7 @@ class ConfigTests(TestCase):
 
     def test_config_argument_defaults_to_local_file(self) -> None:
         self.assertEqual(bmu.parse_args([]).config, bmu.DEFAULT_CONFIG_PATH)
+        self.assertEqual(bmu.DEFAULT_CONFIG_PATH.name, "config.yml")
         self.assertEqual(
             bmu.parse_args(["--config", "other.yml"]).config,
             Path("other.yml"),

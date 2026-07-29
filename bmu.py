@@ -8,7 +8,7 @@ Usage:
   ./bmu.py --one Documents
   ./bmu.py --progress
 
-Copy config.example.yml to config.local.yml and edit it before first use.
+Copy config.example.yml to config.yml and edit it before first use.
 """
 
 from __future__ import annotations
@@ -26,7 +26,7 @@ from pathlib import Path
 from typing import Any, Iterable, Sequence
 
 
-DEFAULT_CONFIG_PATH = Path(__file__).with_name("config.local.yml")
+DEFAULT_CONFIG_PATH = Path(__file__).with_name("config.yml")
 EXAMPLE_CONFIG_PATH = Path(__file__).with_name("config.example.yml")
 
 RSYNC_BASE_ARGS = [
@@ -70,7 +70,7 @@ def parse_args(argv: Sequence[str]) -> argparse.Namespace:
         type=Path,
         default=DEFAULT_CONFIG_PATH,
         metavar="FILE",
-        help="YAML configuration file (default: config.local.yml beside bmu.py).",
+        help="YAML configuration file (default: config.yml beside bmu.py).",
     )
     parser.add_argument(
         "--one",

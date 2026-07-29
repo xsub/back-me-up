@@ -22,10 +22,10 @@ python3 -m pip install -r requirements.txt
 Create your private configuration from the publishable example:
 
 ```sh
-cp config.example.yml config.local.yml
+cp config.example.yml config.yml
 ```
 
-Edit `config.local.yml`:
+Edit `config.yml`:
 
 ```yaml
 data_host: backup.example.com
@@ -45,9 +45,9 @@ rsync:
   preserve_xattrs: false
 ```
 
-`config.local.yml` is ignored by Git, so host names and local paths are not
-published. `config.example.yml` contains neutral values suitable for the
-repository.
+`config.yml` is the default runtime configuration and is ignored by Git, so
+host names and local paths are not published. `config.example.yml` contains
+neutral values suitable for the repository.
 
 No SSH username or key configuration is needed. The wrapper uses plain `ssh`
 and relies on the connection that already works:
@@ -90,8 +90,8 @@ Preview all configured backups:
 ./bmu.py --dry-run
 ```
 
-The default configuration is `config.local.yml` beside `bmu.py`. Use a
-particular file with `--config` or `-c`:
+The default configuration is `config.yml` beside `bmu.py`. Use a particular
+file with `--config` or `-c`:
 
 ```sh
 ./bmu.py --config config.example.yml --dry-run
